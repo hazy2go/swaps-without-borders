@@ -770,6 +770,9 @@ a {
     order: 3;
     margin-top: 0;
   }
+  .hero__copy .lede {
+    margin-top: -12px !important;
+  }
 }
 
 .declaration {
