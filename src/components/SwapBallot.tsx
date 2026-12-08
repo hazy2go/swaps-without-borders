@@ -124,7 +124,7 @@ export function SwapBallot() {
   else if (sourceUnsupported)
     cta = { label: `Swapping from ${srcChain!.name} is not open here yet`, disabled: true, kind: "muted" };
   else if (!showcase && !srcAccount.address)
-    cta = { label: `Connect a ${FAMILY_LABEL[srcFamily] ?? srcFamily} wallet`, action: () => setWalletFocus(srcFamily), kind: "ink" };
+    cta = { label: srcFamily === "EVM" ? "Connect an EVM wallet" : `Connect a ${FAMILY_LABEL[srcFamily] ?? srcFamily} wallet`, action: () => setWalletFocus(srcFamily), kind: "ink" };
   else if (amount <= 0n) cta = { label: "Enter an amount", disabled: true, kind: "muted" };
   else if (insufficient) cta = { label: `Not enough ${src?.symbol}`, disabled: true, kind: "muted" };
   else if (!showcase && !dstAddress)

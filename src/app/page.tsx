@@ -15,7 +15,7 @@ export default function Home() {
         <div className="wrap hero__grid">
           <div style={{ paddingTop: 8 }}>
             <h1 className="display h1">
-              Every swap casts <span style={{ color: "var(--stamp)" }}>0.1%</span> for a cause you choose.
+              Every swap casts 0.1% for a cause you choose.
             </h1>
             <p className="lede" style={{ marginTop: 22 }}>
               Swap across networks on SODAX, intent-based and filled by solvers. A tenth of a percent of each swap goes

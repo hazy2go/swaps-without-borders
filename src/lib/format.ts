@@ -1,11 +1,13 @@
 export function usd(n: number | null | undefined, opts: { cents?: boolean } = {}): string {
   if (n == null || !Number.isFinite(n)) return "–";
   const cents = opts.cents ?? n < 1000;
+  // Sub-dollar amounts keep four places so a young pot reads honestly, not as $0.01.
+  const frac = cents ? (Math.abs(n) > 0 && Math.abs(n) < 1 ? 4 : 2) : 0;
   return n.toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
-    minimumFractionDigits: cents ? 2 : 0,
-    maximumFractionDigits: cents ? 2 : 0,
+    minimumFractionDigits: frac,
+    maximumFractionDigits: frac,
   });
 }
 
