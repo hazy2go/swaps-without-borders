@@ -1,0 +1,182 @@
+---
+title: "VibeCode Saga: Swaps without Borders: a charity swap rebuilt on the SODAX API"
+sidebarTitle: "Swaps without Borders"
+icon: hand-holding-heart
+description: "Every swap pays a flat 0.1% partner fee and 100% of it goes to a community-voted charity. Rebuilt on the SODAX HTTP API and wallet-sdk-react 2.4.0: every network, every stock, the fee injected server-side, and points verified against the hub intent itself."
+---
+
+# VibeCode Saga: Swaps without Borders: every swap casts 0.1% for a cause you choose
+
+> Swaps without Borders is a cross-network swap app where 0.1% of every swap goes to one public charity wallet on the Sonic hub, and the people who swap vote on which charity receives it. I first shipped it on the SDK in May. For this version I rebuilt it on the SODAX HTTP API with `@sodax/wallet-sdk-react` 2.4.0 for wallets: it now swaps from nine chain families, lists every token the API returns (572 across 28 networks), shows every tokenized stock by network, adds the charity fee on the server where nobody can strip it, and reads the live pot straight from SODAX's partner summary.
+
+<iframe
+  className="w-full aspect-video rounded-xl"
+  src="https://www.youtube.com/embed/1VM5r-XTKWU"
+  title="Swaps without Borders demo video"
+  frameBorder="0"
+  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+  referrerPolicy="strict-origin-when-cross-origin"
+  allowFullScreen
+></iframe>
+
+## What it is
+
+[Swaps without Borders](https://charity-swap.vercel.app) is a swap app where every swap pays a flat 0.1% partner fee, and 100% of that fee goes to a charity the community picks. No protocol cut, no ops skim. Swaps are intent-based and filled by the SODAX solver network.
+
+The loop:
+
+1. You connect a wallet on any supported network and swap any token SODAX routes, stocks included.
+2. My server adds a 0.1% partner fee to the intent. SODAX credits it on the Sonic hub to a public charity wallet (`0x95A8E0BcF616f7eF630b0D923667fbF52AA721AD`).
+3. Once the swap is solved, my server reads the hub intent, checks the fee and the sender, prices the input with the solver oracle, and credits points.
+4. When the pot is worth sending, an admin opens a round with three charities from the shortlist. Each wallet signs one ballot, weighted by its points.
+5. The winning charity takes the pot and the count starts again.
+
+The first version ran on `@sodax/sdk` and `@sodax/dapp-kit` at `2.0.0-rc.8`. This rebuild drops both. Swaps go through the SODAX Swaps API over plain HTTP, reads come from the backend API, and the only SODAX packages left are `@sodax/wallet-sdk-react` and `@sodax/types` at 2.4.0, used to connect wallets and sign.
+
+I also threw out the old look. The new UI is a polling station: the swap form is a ballot paper with a perforated counterfoil showing the fee, the main button says "Swap and cast 0.1%", a confirmed swap gets a COUNTED stamp, and voting means stamping an X in a box.
+
+## The design idea: the fee is the product, so it lives on the server
+
+Most swap apps hide the fee. This one is built around it, so the money path had to be the most auditable part of the codebase. Moving to the API let me tighten it in three ways:
+
+- **The fee can't be removed by the client.** The browser never talks to SODAX directly. It talks to a small proxy route that holds the API key, and that route writes the charity `partnerFee` into every quote and intent request, overwriting whatever the client sent.
+- **The pot is SODAX's number, not mine.** The headline figure comes from `/v1/be/partners/{wallet}/summary`, priced with the solver oracle. My database never touches it, and the pot page prints the one `curl` anyone can run to check it.
+- **Points come from the hub intent.** The server only credits a swap after `/v1/swaps/submit-tx/status` reports it solved, the hub intent's data carries the fee to the charity wallet, and the intent's source address is the wallet claiming the points. Client-supplied amounts are ignored.
+
+## The code
+
+### 1. One proxy, one place the fee is set
+
+Every swap call from the browser goes to `/api/sodax/[...path]`. It allowlists paths, rate-limits per IP, caps the body, adds the API key server-side, and sets the fee:
+
+```ts
+const BUILDS_INTENT = new Set(["intents", "quote"]);
+const CHARITY_FEE = { address: CHARITY_WALLET, percentage: FEE_BPS };
+
+// ...
+const b = body as Record<string, unknown>;
+// No delivery hooks through this key: output goes to the address the user typed.
+delete b.hook;
+if (BUILDS_INTENT.has(path)) b.partnerFee = CHARITY_FEE;
+else delete b.partnerFee;
+```
+
+`percentage` is basis points, so `FEE_BPS = 10` is 0.1%. I checked it against a real intent build: with the fee set, the intent's `inputAmount` drops by exactly 0.1% and its `data` field becomes `0x01` + the fee amount + the receiver address. Without it, `data` is `0x`. That encoding is what the points check reads later.
+
+One gotcha: the bare quote endpoint ignores `partnerFee`, so the UI quotes on the input minus the fee. Otherwise the "you receive" number would be 0.1% too optimistic.
+
+### 2. Points that can't be typed in
+
+When a swap is submitted the browser logs its source tx hash. Nothing else it sends counts. The confirm route calls `verifySwap`:
+
+```ts
+const st = await getSubmitTxStatus(row.txHash, row.srcChain).catch(() => null);
+if (st) {
+  viaSubmitTx = true;
+  if (st.status === "failed") return { verdict: "failed", reason: st.userMessage ?? st.failureReason ?? "failed" };
+  if (st.status !== "solved") return { verdict: "pending", stage: st.status };
+  intentHash = st.result?.intent_hash ?? intentHash;
+  hubTxHash = st.result?.dstIntentTxHash ?? hubTxHash;
+}
+// ...
+const fee = charityFeeOf(bi.intent.data);
+if (fee == null) return { verdict: "failed", reason: "intent carries no charity fee" };
+if (!srcAddressMatches(bi.intent.srcAddress, row.wallet)) {
+  return { verdict: "failed", reason: "intent was created by a different wallet" };
+}
+```
+
+`charityFeeOf` is six lines of hex slicing:
+
+```ts
+export function charityFeeOf(data: string): bigint | null {
+  const d = data.toLowerCase().replace(/^0x/, "");
+  if (!d.startsWith("01") || d.length < 2 + 128) return null;
+  const amount = BigInt(`0x${d.slice(2, 66)}`);
+  const receiver = `0x${d.slice(66 + 24, 66 + 64)}`;
+  return receiver === CHARITY_WALLET.toLowerCase() ? amount : null;
+}
+```
+
+The USD value is the hub input amount times the solver oracle price for that hub asset, and one point per dollar. `srcAddressMatches` knows how every family's address looks on the hub: lowercase hex for EVM, raw 32 bytes for Solana, the ed25519 key inside a Stellar ScVal, `hx` to `0x00` + 20 bytes for ICON, UTF-8 hex for NEAR, the padded account id for XRP. If someone logs another person's tx hash to grab their points, the row is deleted instead of credited.
+
+### 3. The live pot from one endpoint
+
+```ts
+const [summary, hub, prices] = await Promise.all([
+  getPartnerSummary(CHARITY_WALLET),
+  getHubIndex(),
+  getHubPrices(),
+]);
+
+const rows: PotRow[] = Object.entries(summary.feeByInputToken ?? {}).map(([asset, raw]) => {
+  const meta = hub.byHub.get(asset.toLowerCase());
+  const decimals = meta?.decimals ?? 18;
+  const amount = toAmount(raw, decimals);
+  const price = prices.get(asset.toLowerCase());
+  return { hubAsset: asset, symbol: meta?.symbol ?? `${asset.slice(0, 6)}…`, chainKey: meta?.chainKey ?? null, raw, decimals, amount, usd: price != null ? amount * price : null };
+});
+```
+
+`feeByInputToken` is keyed by hub asset. `/v1/be/config/hub/assets` maps each one back to its symbol, decimals and source network, and `/v1/intent/oracle` prices it. The same summary returns `volumeByOutputToken`, which gives the "swap volume behind it" figure.
+
+### 4. Every network, every stock, from the API
+
+The token list is `/v1/swaps/tokens`, merged with `/v1/be/config/spoke/all-chains-configs` for network names, families and EVM chain ids. Nothing is hard-coded, so new listings show up on their own. Today that is 572 tokens over 28 networks.
+
+Stocks are detected from the data, not a list I maintain:
+
+```ts
+function isStock(t: { symbol: string; name: string }, tickers: Set<string>): boolean {
+  return /xStock/i.test(t.name) || /Robinhood Token/i.test(t.name) || tickers.has(t.symbol);
+}
+```
+
+Solana xStocks say "xStock" in their name and Robinhood stock tokens are labelled on the Sonic listing, which seeds the ticker set. The same tickers on Stellar, Hedera, Robinhood Chain and XRP are then picked up too. That makes 58 tickers and 246 listings, shown on the landing page grouped by network and behind a Stocks filter in the token picker. SPY and QQQ are in there.
+
+### 5. wallet-sdk-react for connecting and signing, nothing else
+
+All 14 families in 2.4.0 are enabled in one config. The API returns an unsigned transaction per family, and one function hands it to the right provider:
+
+```ts
+case "XRP": {
+  // The API returns the Payment under `transaction`. GemWallet signs and
+  // submits in one step and hands back the hash.
+  const payment = (tx.transaction ?? tx) as Record<string, unknown>;
+  const signed = (await p.signTransaction!(payment)) as { tx_blob?: string; hash?: string };
+  let hash = signed.hash ?? "";
+  if (signed.tx_blob && p.sendTransaction) hash = (await p.sendTransaction(signed)) as string;
+  if (!hash) throw new Error("The XRP wallet returned no transaction hash.");
+```
+
+The rest of the flow is the documented API sequence: deadline, quote, allowance check, approve if needed, build the intent, sign, `submit-tx` with `relayData.payload`, then poll `submit-tx/status` until it says `solved`. Submitted hashes are kept in localStorage so a closed tab doesn't lose a swap.
+
+Voting uses the same kit: `useXSignMessage` signs `VOTE::{round}::{charity}::{wallet}` and the server recovers the signer before it counts the ballot.
+
+## What made it easy
+
+- **The API is the whole SDK surface I needed.** Quote, approve, build, submit, status. Each is one HTTP call, which made the fee rule a single line on the server.
+- **The partner summary endpoint.** A live, auditable charity pot from one public GET, no hub balance scanning.
+- **Unsigned txs per family.** The API does the encoding for Solana, Sui, Stellar, ICON, NEAR, Stacks and XRP. My code only routes each one to the right wallet.
+- **The intent `data` field.** Because the fee is encoded in the hub intent, points can be checked against the chain instead of trusting the browser.
+
+## Tips for builders
+
+- Quote on the input minus your fee, since the bare quote ignores `partnerFee`.
+- Send your API key only from the server, and set the fee there too. A proxy route is about 100 lines.
+- `submit-tx` wants `relayData.payload` as a string, not the whole `relayData` object, and `walletAddress` must be the source signer.
+- For Solana destinations the hub `dstAddress` is the raw 32 bytes in hex, not base58.
+- Stacks intent builds need `srcPublicKey`. Bitcoin source swaps need a Radfi trading-wallet token, so I left Bitcoin as a destination only for now.
+- Cloudflare in front of the API rejects requests with no user agent. Set one in scripts.
+
+## Stack
+
+Next.js 16.5 (webpack) · React 19 · SODAX Swaps API + backend API · `@sodax/wallet-sdk-react` and `@sodax/types` 2.4.0 · TanStack Query · viem · Prisma + Postgres · Vercel
+
+## Try it
+
+Live: [charity-swap.vercel.app](https://charity-swap.vercel.app). Add `?showcase=1` for a demo with live quotes and simulated signing.
+
+Repo (MIT): [github.com/hazy2go/swaps-without-borders](https://github.com/hazy2go/swaps-without-borders).
+
+This is mainnet code. If you run it locally, test with small amounts.

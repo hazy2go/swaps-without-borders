@@ -1,75 +1,45 @@
 import type { Metadata, Viewport } from "next";
-import { Audiowide, DM_Sans, JetBrains_Mono } from "next/font/google";
+import { Archivo, Public_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "./providers";
+import { SiteBar } from "@/components/SiteBar";
+import { SiteFoot } from "@/components/SiteFoot";
 
-// Audiowide — late-90s tech caps, single-weight display face. The WipEout 3 /
-// Designers Republic anchor. Use only for headlines, eyebrows, big numbers.
-const audiowide = Audiowide({
-  subsets: ["latin"],
-  weight: ["400"],
-  variable: "--font-audiowide",
-  display: "swap",
-});
+// Archivo with its width axis: wide, heavy caps for ballot headings.
+const archivo = Archivo({ subsets: ["latin"], axes: ["wdth"], variable: "--font-archivo", display: "swap" });
+// Public Sans: the civic workhorse, built for government forms.
+const publicSans = Public_Sans({ subsets: ["latin"], variable: "--font-public", display: "swap" });
+// Mono for serials, amounts and hashes only.
+const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], variable: "--font-mono-face", display: "swap" });
 
-// DM Sans — modern grotesque for body + UI labels. Not Inter.
-const dmSans = DM_Sans({
-  subsets: ["latin"],
-  variable: "--font-dm",
-  display: "swap",
-});
-
-// JetBrains Mono — best slashed zero, tnum, technical credibility.
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
-  variable: "--font-jetbrains",
-  display: "swap",
-});
-
-// SODAX wallet store reads persisted Zustand state at module load; that trips
-// Next's SSG of /_not-found. Force dynamic — the app is a dapp anyway.
-export const dynamic = "force-dynamic";
+const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://charity-swap.vercel.app";
+const DESC =
+  "Swap any token on any network SODAX routes, stocks included. 0.1% of every swap goes to a public charity wallet, and the people who swap vote on where it goes.";
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
-  themeColor: "#06080F",
+  themeColor: "#15203f",
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://swaps-without-borders.vercel.app"),
-  title: "Swaps without Borders — public ledger that funds charity",
-  description:
-    "A cross-chain swap dapp built in public on SODAX. 0.1% of every swap routes to a public charity wallet on Sonic. 100% to the community-voted cause.",
-  openGraph: {
-    title: "Swaps without Borders",
-    description:
-      "Every cross-chain swap routes 0.1% to a public charity wallet. 100% to charity. Mainnet on SODAX V2.",
-    siteName: "Swaps without Borders",
-    type: "website",
-  },
-  twitter: {
-    card: "summary_large_image",
-    title: "Swaps without Borders",
-    description:
-      "Every cross-chain swap routes 0.1% to a public charity wallet. 100% to charity. Mainnet on SODAX V2.",
-  },
+  metadataBase: new URL(SITE),
+  title: { default: "Swaps without Borders · every swap casts 0.1% for charity", template: "%s · Swaps without Borders" },
+  description: DESC,
+  openGraph: { title: "Swaps without Borders", description: DESC, siteName: "Swaps without Borders", type: "website", url: SITE },
+  twitter: { card: "summary_large_image", title: "Swaps without Borders", description: DESC },
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      className={`${audiowide.variable} ${dmSans.variable} ${jetbrainsMono.variable}`}
-    >
+    <html lang="en" className={`${archivo.variable} ${publicSans.variable} ${mono.variable}`}>
       <body>
-        <Providers>{children}</Providers>
+        <Providers>
+          <SiteBar />
+          <main style={{ flex: 1 }}>{children}</main>
+          <SiteFoot />
+        </Providers>
       </body>
     </html>
   );

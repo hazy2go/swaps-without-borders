@@ -20,6 +20,13 @@ const SECURITY_HEADERS = [
 // webpack/turbopack), but the static analyser still tries to resolve the
 // path and fails the build. Ignoring just that one resolve is safe.
 const nextConfig: NextConfig = {
+  async redirects() {
+    return [
+      { source: "/leaderboard", destination: "/ledger", permanent: false },
+      { source: "/charities", destination: "/pot", permanent: false },
+      { source: "/about", destination: "/#how", permanent: false },
+    ];
+  },
   async headers() {
     return [
       {

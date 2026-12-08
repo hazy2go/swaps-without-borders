@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { ledgerOffline } from "@/lib/db-safe";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 
 export const runtime = "nodejs";
@@ -82,9 +83,6 @@ export async function GET(req: Request) {
     const res: LeaderboardResponse = { rows, totals };
     return NextResponse.json(res);
   } catch (err) {
-    // Don't echo internal error detail to anonymous clients.
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error("[/api/leaderboard] read failed:", msg);
-    return NextResponse.json({ error: "leaderboard read failed" }, { status: 500 });
+    return ledgerOffline(err, "leaderboard");
   }
 }

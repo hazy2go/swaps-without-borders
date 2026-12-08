@@ -1,411 +1,185 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useXAccount, useWalletProvider } from "@sodax/wallet-sdk-react";
-import { TopBar } from "@/components/TopBar";
-import { SiteFooter } from "@/components/SiteFooter";
-import { FeeClaimCard } from "@/components/FeeClaimCard";
-import { RegMark, Slash } from "@/components/hud";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useXAccount, useXSignMessage } from "@sodax/wallet-sdk-react";
+import { WalletDialog } from "@/components/WalletDialog";
+import { useCurrentRound } from "@/lib/hooks";
 
-const ADMIN_WALLET =
-  (process.env.NEXT_PUBLIC_ADMIN_WALLET ?? "0x9aa8f40bff01e953fe278179c3888ae8195b839b").toLowerCase();
+const ADMIN_WALLET = (process.env.NEXT_PUBLIC_ADMIN_WALLET ?? "0x9aa8f40bff01e953fe278179c3888ae8195b839b").toLowerCase();
 
-type Charity = {
-  id: string;
-  name: string;
-  blurb: string;
-  payoutKind: "wallet" | "offramp";
-};
+type Charity = { id: string; name: string; blurb: string };
 
-type CurrentResp = {
-  round: null | {
-    id: string;
-    status: "open" | "closed";
-    candidates: Array<{ id: string; name: string }>;
-  };
-};
-
-export default function AdminVotePage() {
-  return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
-      <TopBar active="vote" />
-      <main style={{ flex: 1 }} className="vh-section">
-        <div className="vh-container">
-          <div className="vh-rise" style={{ maxWidth: 760, marginInline: "auto" }}>
-            <div className="vh-eyebrow" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 14 }}>
-              <span style={{ color: "var(--vh-magenta-500)" }}>
-                <RegMark size={12} />
-              </span>
-              Vote control <Slash color="yellow" /> Admin only
-            </div>
-            <h1 className="vh-h1" style={{ marginBottom: 14 }}>
-              Round<span style={{ color: "var(--vh-cyan-500)" }}>.</span>{" "}
-              <span style={{ color: "var(--vh-magenta-500)" }}>ctrl</span>
-            </h1>
-            <p className="vh-lede" style={{ maxWidth: 580 }}>
-              Open a new payout round with three candidate charities, or close
-              the current round and declare the winner. Every action is signed
-              with the admin wallet — server verifies before writing.
-            </p>
-
-            <AdminBody />
-
-            <div style={{ marginTop: 18 }}>
-              <FeeClaimCard />
-            </div>
-          </div>
-        </div>
-      </main>
-      <SiteFooter />
-    </div>
-  );
+function nonce() {
+  const b = new Uint8Array(8);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 }
 
-function AdminBody() {
+/**
+ * Round control. Every action is a message signed by the admin wallet
+ * (OPEN_ROUND / CLOSE_ROUND with a single-use nonce); the server recovers the
+ * signer before it writes anything.
+ */
+export default function AdminPage() {
   const evm = useXAccount({ xChainType: "EVM" });
-  const isAdmin =
-    !!evm.address && evm.address.toLowerCase() === ADMIN_WALLET;
-
-  if (!evm.address) {
-    return (
-      <Box>
-        Connect the admin wallet (top right) to access controls.
-      </Box>
-    );
-  }
-  if (!isAdmin) {
-    return (
-      <Box tone="warn">
-        Connected wallet is <code style={{ color: "var(--vh-cyan-500)" }}>{evm.address}</code> —
-        not the admin. Expected{" "}
-        <code style={{ color: "var(--vh-magenta-500)" }}>{ADMIN_WALLET}</code>.
-      </Box>
-    );
-  }
-  return <AdminControls />;
-}
-
-function AdminControls() {
+  const { mutateAsync: sign } = useXSignMessage();
   const qc = useQueryClient();
-  const evm = useXAccount({ xChainType: "EVM" });
-  const provider = useWalletProvider({ xChainId: "0xa4b1.arbitrum" });
-  // we sign on any EVM chain; arbitrum is just a non-Sonic default
-  // (signMessage doesn't transact, so the chain doesn't matter for the user)
-
-  const { data: charities, isLoading: charitiesLoading } = useQuery<Charity[]>({
-    queryKey: ["admin-charities"],
+  const round = useCurrentRound();
+  const charities = useQuery({
+    queryKey: ["charities"],
     queryFn: async () => {
       const r = await fetch("/api/charities");
-      if (r.ok) return r.json();
-      // Fallback: derive from /api/rounds/current's resolved candidates… nope.
-      // Build a quick endpoint inline: just request all from a small endpoint.
-      throw new Error("charities fetch failed");
+      if (!r.ok) throw new Error("Charity list unavailable (database offline?)");
+      return (await r.json()) as Charity[];
     },
-    retry: false,
+    retry: 0,
   });
-
-  const { data: current } = useQuery<CurrentResp>({
-    queryKey: ["round-current-admin"],
-    queryFn: async () => {
-      const r = await fetch("/api/rounds/current");
-      if (!r.ok) throw new Error("current fetch failed");
-      return r.json();
-    },
-    refetchInterval: 8_000,
-  });
-
-  // Open-round form state
   const [picked, setPicked] = useState<string[]>([]);
-  const [threshold, setThreshold] = useState<string>("1000");
-  const [status, setStatus] = useState<{ kind: "idle" | "err" | "ok"; msg?: string }>({ kind: "idle" });
+  const [threshold, setThreshold] = useState("500");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [walletOpen, setWalletOpen] = useState(false);
 
-  const togglePick = (id: string) => {
-    setPicked((prev) =>
-      prev.includes(id)
-        ? prev.filter((x) => x !== id)
-        : prev.length >= 3
-          ? prev
-          : [...prev, id],
-    );
-  };
+  const isAdmin = evm.address?.toLowerCase() === ADMIN_WALLET;
 
-  const sign = async (message: string): Promise<`0x${string}`> => {
-    // Use viem walletClient (the SODAX wallet provider returns one)
-    type SignableProvider = {
-      walletClient?: {
-        signMessage: (args: { account: `0x${string}`; message: string }) => Promise<`0x${string}`>;
-      };
-    };
-    const p = provider as unknown as SignableProvider;
-    if (!p?.walletClient?.signMessage) {
-      throw new Error("wallet provider missing signMessage");
-    }
-    if (!evm.address) throw new Error("no account");
-    return p.walletClient.signMessage({
-      account: evm.address as `0x${string}`,
-      message,
-    });
-  };
+  async function signed(message: string) {
+    const s = await sign({ xChainType: "EVM", message });
+    if (typeof s !== "string") throw new Error("No signature returned.");
+    return s;
+  }
 
-  const openRound = useMutation({
-    mutationFn: async () => {
-      if (picked.length !== 3) throw new Error("Pick exactly 3 charities");
+  async function open() {
+    setBusy(true);
+    setMsg(null);
+    try {
       const thr = Number(threshold);
-      if (!Number.isFinite(thr) || thr <= 0) throw new Error("Bad threshold");
-      const nonce = Math.random().toString(36).slice(2, 12);
-      const message = `OPEN_ROUND::${nonce}::${picked.join(",")}::${thr}`;
-      const signature = await sign(message);
+      if (!Number.isFinite(thr) || thr <= 0) throw new Error("Threshold must be a positive number.");
+      const n = nonce();
+      const signature = await signed(`OPEN_ROUND::${n}::${picked.join(",")}::${thr}`);
       const r = await fetch("/api/rounds", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          candidateIds: picked,
-          thresholdUsd: thr,
-          nonce,
-          signature,
-        }),
+        body: JSON.stringify({ candidateIds: picked, thresholdUsd: thr, nonce: n, signature }),
       });
-      const j = (await r.json()) as { ok?: boolean; error?: string; roundId?: string };
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-      return j;
-    },
-    onSuccess: (j) => {
-      setStatus({ kind: "ok", msg: `Round opened · ${j.roundId}` });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "Open failed.");
+      setMsg("Round opened.");
       setPicked([]);
-      qc.invalidateQueries({ queryKey: ["round-current"] });
-      qc.invalidateQueries({ queryKey: ["round-current-admin"] });
-    },
-    onError: (e) => setStatus({ kind: "err", msg: (e as Error).message }),
-  });
+      qc.invalidateQueries({ queryKey: ["round"] });
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Open failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  const closeRound = useMutation({
-    mutationFn: async (winnerId: string) => {
-      const round = current?.round;
-      if (!round || round.status !== "open") throw new Error("no open round");
-      const nonce = Math.random().toString(36).slice(2, 12);
-      const message = `CLOSE_ROUND::${nonce}::${round.id}::${winnerId}`;
-      const signature = await sign(message);
+  async function close(winnerId: string) {
+    const r0 = round.data?.round;
+    if (!r0) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const n = nonce();
+      const signature = await signed(`CLOSE_ROUND::${n}::${r0.id}::${winnerId}`);
       const r = await fetch("/api/rounds/close", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          roundId: round.id,
-          winnerId,
-          nonce,
-          signature,
-        }),
+        body: JSON.stringify({ roundId: r0.id, winnerId, nonce: n, signature }),
       });
-      const j = (await r.json()) as { ok?: boolean; error?: string };
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-      return j;
-    },
-    onSuccess: () => {
-      setStatus({ kind: "ok", msg: "Round closed" });
-      qc.invalidateQueries({ queryKey: ["round-current"] });
-      qc.invalidateQueries({ queryKey: ["round-current-admin"] });
-    },
-    onError: (e) => setStatus({ kind: "err", msg: (e as Error).message }),
-  });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error ?? "Close failed.");
+      setMsg("Round closed and winner declared.");
+      qc.invalidateQueries({ queryKey: ["round"] });
+      qc.invalidateQueries({ queryKey: ["rounds-history"] });
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : "Close failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div style={{ marginTop: 28, display: "flex", flexDirection: "column", gap: 18 }}>
-      {/* Current round */}
-      <div className="vh-card">
-        <div className="vh-card__head">
-          <span className="vh-eyebrow">Current round</span>
-          <span style={{ marginLeft: "auto" }}>
-            <span className={`vh-pill ${current?.round?.status === "open" ? "vh-pill--live" : ""}`}>
-              {current?.round?.status === "open" ? (
-                <>
-                  <span className="vh-pill__dot vh-pulse" /> Open
-                </>
-              ) : (
-                <>None</>
-              )}
-            </span>
-          </span>
+    <section className="section" style={{ paddingTop: "clamp(36px,6vw,72px)" }}>
+      <div className="wrap" style={{ maxWidth: 820, display: "grid", gap: 28 }}>
+        <div>
+          <h1 className="display h2">Returning officer.</h1>
+          <p className="body" style={{ marginTop: 12 }}>
+            Open a round with three charities from the shortlist, or close the current one and declare the winner. Only the
+            admin wallet can sign these.
+          </p>
         </div>
-        <div className="vh-card__body">
-          {current?.round ? (
-            <>
-              <div className="vh-mono" style={{ fontSize: 12, color: "var(--vh-text-2)", marginBottom: 10 }}>
-                {current.round.id}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {current.round.candidates.map((c) => (
-                  <div
-                    key={c.id}
-                    style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}
-                  >
-                    <span className="vh-body">{c.name}</span>
-                    <button
-                      type="button"
-                      className="vh-btn vh-btn--magenta vh-btn--xs"
-                      disabled={closeRound.isPending}
-                      onClick={() => {
-                        if (confirm(`Close round and declare ${c.name} the winner?`)) {
-                          closeRound.mutate(c.id);
-                        }
-                      }}
-                    >
-                      Declare winner & close
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </>
-          ) : (
-            <span className="vh-body" style={{ color: "var(--vh-text-3)" }}>
-              No round is currently open.
-            </span>
-          )}
-        </div>
-      </div>
 
-      {/* Open new round */}
-      <div className="vh-card">
-        <div className="vh-card__head">
-          <span className="vh-eyebrow">Open new round</span>
-        </div>
-        <div className="vh-card__body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div>
-            <div
-              className="vh-mono"
-              style={{ fontSize: 11, letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--vh-text-3)", marginBottom: 8 }}
-            >
-              Pick 3 charities ({picked.length}/3)
-            </div>
-            {charitiesLoading ? (
-              <div className="vh-body" style={{ color: "var(--vh-text-3)" }}>Loading charities…</div>
+        {!evm.address ? (
+          <button className="btn btn--ink" onClick={() => setWalletOpen(true)} style={{ justifySelf: "start" }}>Connect the admin wallet</button>
+        ) : !isAdmin ? (
+          <p className="note">This wallet is not the admin wallet. Nothing here will be accepted.</p>
+        ) : null}
+
+        {msg && <p className="note note--info" role="status">{msg}</p>}
+
+        <div className="ballot">
+          <div className="ballot__head"><h2 className="h3">Current round</h2></div>
+          <div className="ballot__body">
+            {round.error ? (
+              <p className="muted">Unavailable: the vote database is offline.</p>
+            ) : !round.data?.round ? (
+              <p className="muted">No open round.</p>
             ) : (
-              <div style={{ display: "grid", gap: 6 }}>
-                {(charities ?? []).map((c) => {
-                  const isPicked = picked.includes(c.id);
-                  const disabled = !isPicked && picked.length >= 3;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => togglePick(c.id)}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 10,
-                        padding: "10px 12px",
-                        background: isPicked ? "var(--vh-cyan-soft)" : "var(--vh-s2)",
-                        border: `1px solid ${isPicked ? "var(--vh-cyan-500)" : "var(--vh-line)"}`,
-                        color: isPicked ? "var(--vh-cyan-500)" : "var(--vh-text)",
-                        borderRadius: "var(--vh-r)",
-                        cursor: disabled ? "not-allowed" : "pointer",
-                        opacity: disabled ? 0.4 : 1,
-                        textAlign: "left",
-                        fontFamily: "var(--font-sans)",
-                        fontSize: 14,
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 14,
-                          height: 14,
-                          border: `1px solid ${isPicked ? "var(--vh-cyan-500)" : "var(--vh-line-hi)"}`,
-                          background: isPicked ? "var(--vh-cyan-500)" : "transparent",
-                          display: "grid",
-                          placeItems: "center",
-                          flexShrink: 0,
-                          color: "var(--vh-bg)",
-                          fontSize: 10,
-                        }}
-                      >
-                        {isPicked ? "✓" : ""}
-                      </span>
-                      <span style={{ flex: 1, minWidth: 0 }}>{c.name}</span>
-                      <span
-                        className="vh-mono"
-                        style={{ fontSize: 10, color: "var(--vh-text-3)", letterSpacing: "0.08em", textTransform: "uppercase" }}
-                      >
-                        {c.payoutKind}
-                      </span>
+              <ul className="candidates" style={{ borderTop: 0 }}>
+                {round.data.round.candidates.map((c) => (
+                  <li key={c.id} className="cand" style={{ gridTemplateColumns: "1fr auto auto" }}>
+                    <span className="cand__name" style={{ fontSize: "1rem" }}>{c.name}</span>
+                    <span className="num muted">{c.tally.points.toLocaleString("en-US")} pts</span>
+                    <button className="btn btn--ghost" disabled={!isAdmin || busy} onClick={() => close(c.id)} style={{ padding: "8px 12px", fontSize: "0.86rem" }}>
+                      Declare winner
                     </button>
-                  );
-                })}
-              </div>
+                  </li>
+                ))}
+              </ul>
             )}
           </div>
+        </div>
 
-          <div>
-            <label
-              className="vh-mono"
-              style={{ display: "block", fontSize: 11, letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--vh-text-3)", marginBottom: 6 }}
-            >
-              Threshold (USD)
+        <div className="ballot">
+          <div className="ballot__head"><h2 className="h3">Open a new round</h2><span className="ballot__serial">{picked.length}/3 picked</span></div>
+          <div className="ballot__body" style={{ display: "grid", gap: 14 }}>
+            {charities.error && <p className="note">{(charities.error as Error).message}</p>}
+            <ul className="candidates" style={{ borderTop: 0 }}>
+              {charities.data?.map((c) => {
+                const on = picked.includes(c.id);
+                return (
+                  <li
+                    key={c.id}
+                    className="cand cand--pick"
+                    style={{ gridTemplateColumns: "1fr 40px" }}
+                    onClick={() => setPicked((p) => (on ? p.filter((x) => x !== c.id) : p.length < 3 ? [...p, c.id] : p))}
+                  >
+                    <div>
+                      <div className="cand__name" style={{ fontSize: "1rem" }}>{c.name}</div>
+                      <p className="cand__blurb">{c.blurb}</p>
+                    </div>
+                    <span className="tick" data-on={on}>
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 4.5l15 15M19.5 4.5l-15 15" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" /></svg>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <label style={{ display: "grid", gap: 6, maxWidth: 260 }}>
+              <span className="caps muted">Payout threshold (USD)</span>
+              <input className="field amount" style={{ padding: "8px 12px", fontSize: "1.1rem" }} value={threshold} onChange={(e) => setThreshold(e.target.value)} inputMode="decimal" />
             </label>
-            <input
-              className="vh-input"
-              type="number"
-              value={threshold}
-              onChange={(e) => setThreshold(e.target.value)}
-              placeholder="1000"
-              min={1}
-            />
+            <button className="btn btn--stamp" disabled={!isAdmin || busy || picked.length !== 3} onClick={open} style={{ justifySelf: "start" }}>
+              {busy ? "Waiting for signature…" : "Sign and open round"}
+            </button>
+            <p className="muted" style={{ fontSize: "0.86rem", margin: 0 }}>
+              Opening a round closes any other open round. Fee claims from the hub are done with SODAX partner tooling, outside this app.
+            </p>
           </div>
-
-          <button
-            type="button"
-            className="vh-btn vh-btn--primary"
-            disabled={openRound.isPending || picked.length !== 3 || !!current?.round}
-            onClick={() => openRound.mutate()}
-          >
-            {openRound.isPending ? "Signing & opening…" : "Sign & open round"}
-          </button>
-          {current?.round && (
-            <div className="vh-mono" style={{ fontSize: 11, color: "var(--vh-text-3)" }}>
-              Close the current round first.
-            </div>
-          )}
         </div>
       </div>
-
-      {status.kind !== "idle" && (
-        <div
-          style={{
-            padding: 12,
-            border: `1px solid ${status.kind === "ok" ? "var(--vh-acid-soft)" : "var(--vh-magenta-soft)"}`,
-            background: status.kind === "ok" ? "var(--vh-acid-soft)" : "var(--vh-magenta-soft)",
-            color: status.kind === "ok" ? "var(--vh-acid-500)" : "var(--vh-magenta-500)",
-            fontFamily: "var(--font-mono)",
-            fontSize: 13,
-          }}
-        >
-          <strong>{status.kind === "ok" ? "OK · " : "ERR · "}</strong>
-          {status.msg}
-        </div>
-      )}
-
-      <Link href="/vote" className="vh-btn vh-btn--ghost vh-btn--sm" style={{ alignSelf: "flex-end" }}>
-        ← Public vote page
-      </Link>
-    </div>
-  );
-}
-
-function Box({ children, tone }: { children: React.ReactNode; tone?: "warn" }) {
-  return (
-    <div
-      style={{
-        marginTop: 32,
-        padding: 16,
-        border: `1px solid ${tone === "warn" ? "var(--vh-magenta-soft)" : "var(--vh-cyan-soft)"}`,
-        background: tone === "warn" ? "var(--vh-magenta-soft)" : "var(--vh-cyan-soft)",
-        color: tone === "warn" ? "var(--vh-magenta-500)" : "var(--vh-cyan-500)",
-        fontFamily: "var(--font-mono)",
-        fontSize: 13,
-        lineHeight: 1.5,
-      }}
-    >
-      {children}
-    </div>
+      <WalletDialog open={walletOpen} focus="EVM" onClose={() => setWalletOpen(false)} />
+    </section>
   );
 }

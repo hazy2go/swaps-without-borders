@@ -1,31 +1,32 @@
 import { NextResponse } from "next/server";
-import { isAddress, getAddress } from "viem";
+import { isAddress, getAddress, recoverMessageAddress } from "viem";
 import { prisma } from "@/lib/db";
+import { ledgerOffline } from "@/lib/db-safe";
 
 export const dynamic = "force-dynamic";
 
 /**
  * POST /api/ballots
- * Body: { roundId: string, wallet: 0x…, candidateId: string }
+ * Body: { roundId: string, wallet: 0x…, candidateId: string, signature: 0x… }
  *
  * A wallet casts a vote in the current open round. We snapshot their
  * current points balance (sum of pointsAwarded from submitted swaps).
  * Unique constraint [roundId, wallet] prevents double-voting.
  *
- * Note: this is intentionally NOT signature-gated. A wallet only "votes"
- * with the points it has earned through real on-chain swaps under that
- * address — Sybiling means buying yourself in via gas + fees, so the
- * Sybil resistance is the same as Sybil-resistance on the leaderboard.
+ * The wallet signs `VOTE::{roundId}::{candidateId}::{wallet lowercased}`
+ * (no gas, no transaction). The server recovers the signer, so nobody can
+ * cast a ballot with someone else's points. Ballots are one per wallet per
+ * round (unique constraint), so a captured signature cannot be replayed.
  */
 export async function POST(req: Request) {
-  let body: { roundId?: unknown; wallet?: unknown; candidateId?: unknown };
+  let body: { roundId?: unknown; wallet?: unknown; candidateId?: unknown; signature?: unknown };
   try {
     body = (await req.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: "bad json" }, { status: 400 });
   }
 
-  const { roundId, wallet, candidateId } = body;
+  const { roundId, wallet, candidateId, signature } = body;
   if (typeof roundId !== "string" || !roundId) {
     return NextResponse.json({ error: "bad roundId" }, { status: 400 });
   }
@@ -36,6 +37,22 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "bad candidateId" }, { status: 400 });
   }
 
+  if (typeof signature !== "string" || !/^0x[0-9a-fA-F]{130,}$/.test(signature)) {
+    return NextResponse.json({ error: "sign the ballot with your wallet" }, { status: 400 });
+  }
+  try {
+    const signer = await recoverMessageAddress({
+      message: `VOTE::${roundId}::${candidateId}::${wallet.toLowerCase()}`,
+      signature: signature as `0x${string}`,
+    });
+    if (signer.toLowerCase() !== wallet.toLowerCase()) {
+      return NextResponse.json({ error: "signature does not match wallet" }, { status: 401 });
+    }
+  } catch {
+    return NextResponse.json({ error: "bad signature" }, { status: 400 });
+  }
+
+  try {
   const round = await prisma.voteRound.findUnique({ where: { id: roundId } });
   if (!round) return NextResponse.json({ error: "round not found" }, { status: 404 });
   if (round.status !== "open") {
@@ -63,7 +80,7 @@ export async function POST(req: Request) {
 
   if (points <= 0) {
     return NextResponse.json(
-      { error: "no points — earn by swapping first" },
+      { error: "No points yet. Swap first to earn them." },
       { status: 400 },
     );
   }
@@ -87,5 +104,8 @@ export async function POST(req: Request) {
       { error: "already voted in this round" },
       { status: 409 },
     );
+  }
+  } catch (err) {
+    return ledgerOffline(err, "ballots");
   }
 }
