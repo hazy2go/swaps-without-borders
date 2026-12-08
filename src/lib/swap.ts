@@ -10,7 +10,7 @@
  *   3. POST /intents           { tx, intent, relayData }: tx is unsigned
  *   4. the wallet signs and broadcasts tx on the source network
  *   5. POST /submit-tx         hand it to SODAX, which relays and notifies solvers
- *   6. GET  /submit-tx/status  poll until solved | failed
+ *   6. GET  /submit-tx/status  poll until solved | failed | abandonedAt set
  *
  * Step 4 is the only one that touches a wallet library: the providers from
  * @sodax/wallet-sdk-react sign the raw transaction exactly as the API built it.
@@ -330,6 +330,13 @@ export async function executeSwap(args: {
       if (st.status === "failed") {
         return fail(st.userMessage ?? "Solvers could not fill this swap. Cancel the intent to get your funds back.");
       }
+      if (st.abandonedAt) {
+        forgetPending(srcTxHash);
+        return fail(
+          st.userMessage ??
+            "SODAX stopped processing this swap and flagged it for manual review. It was not filled; cancel the intent to get your funds back.",
+        );
+      }
     } catch {
       /* a polling blip is not a failed swap */
     }
@@ -345,6 +352,7 @@ export async function trackSwap(txHash: string, srcChainKey: string) {
   const row = (raw.data ?? raw) as {
     status: string;
     userMessage?: string;
+    abandonedAt?: string;
     result?: { dstIntentTxHash?: string; fillTxHash?: string };
   };
   return {
@@ -352,6 +360,7 @@ export async function trackSwap(txHash: string, srcChainKey: string) {
     hubTxHash: row.result?.dstIntentTxHash,
     fillTxHash: row.result?.fillTxHash,
     userMessage: row.userMessage,
+    abandonedAt: row.abandonedAt,
   };
 }
 
@@ -495,7 +504,7 @@ export async function resumePendingSubmits(): Promise<number> {
     try {
       await api("submit-tx", { method: "POST", body: p });
       const st = await trackSwap(p.txHash, p.srcChainKey);
-      if (st.status === "solved" || st.status === "failed") forgetPending(p.txHash);
+      if (st.status === "solved" || st.status === "failed" || st.abandonedAt) forgetPending(p.txHash);
       n++;
     } catch {
       /* try again next visit */

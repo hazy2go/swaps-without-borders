@@ -72,6 +72,7 @@ export async function verifySwap(row: {
     if (st) {
       viaSubmitTx = true;
       if (st.status === "failed") return { verdict: "failed", reason: st.userMessage ?? st.failureReason ?? "failed" };
+      if (st.abandonedAt) return { verdict: "failed", reason: st.userMessage ?? st.failureReason ?? "abandoned" };
       if (st.status !== "solved") return { verdict: "pending", stage: st.status };
       intentHash = st.result?.intent_hash ?? intentHash;
       hubTxHash = st.result?.dstIntentTxHash ?? hubTxHash;
