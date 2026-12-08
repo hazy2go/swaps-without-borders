@@ -32,7 +32,7 @@ export default function PotPage() {
           <h2 className="display h2">Check it yourself.</h2>
           <div className="body" style={{ display: "grid", gap: 12 }}>
             <p style={{ margin: 0 }}>The figures above are one public request away. No key needed:</p>
-            <pre className="mono" style={{ margin: 0, background: "var(--white)", padding: "12px 14px", fontSize: "0.8rem", overflowX: "auto", borderRadius: 2 }}>
+            <pre className="mono" style={{ margin: 0, background: "var(--white)", padding: "12px 14px", fontSize: "0.8rem", whiteSpace: "pre-wrap", wordBreak: "break-all", borderRadius: 2 }}>
               {`curl ${api}`}
             </pre>
             <p style={{ margin: 0 }}>

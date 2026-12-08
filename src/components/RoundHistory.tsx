@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspended } from "./Suspended";
 import { isOffline, useRoundHistory } from "@/lib/hooks";
 import { usd } from "@/lib/format";
 
@@ -7,9 +8,9 @@ export function RoundHistory() {
   const { data, error, isLoading } = useRoundHistory();
   if (error) {
     return (
-      <p className="note note--info">
-        {isOffline(error) ? "Round history lives in the vote database, which is offline right now." : "Could not load past rounds."}
-      </p>
+      <Suspended title="Records unavailable">
+        {isOffline(error) ? "Past rounds live in the vote database, which is offline right now." : "Could not load past rounds."}
+      </Suspended>
     );
   }
   if (isLoading) return <div className="skeleton" style={{ height: 120 }} />;

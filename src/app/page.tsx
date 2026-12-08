@@ -13,13 +13,12 @@ export default function Home() {
     <>
       <section className="hero">
         <div className="wrap hero__grid">
-          <div style={{ paddingTop: 8 }}>
+          <div className="hero__copy" style={{ paddingTop: 8 }}>
             <h1 className="display h1">
               Every swap casts 0.1% for a cause you choose.
             </h1>
             <p className="lede" style={{ marginTop: 22 }}>
-              Swap across networks on SODAX, intent-based and filled by solvers. A tenth of a percent of each swap goes
-              into one public charity wallet. Your swaps earn the votes that decide who gets it.
+              Swap any token on any network. A tenth of a percent goes to charity, and your swaps decide which one.
             </p>
             <PotDeclaration />
           </div>

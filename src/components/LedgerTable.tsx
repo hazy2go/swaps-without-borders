@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspended } from "./Suspended";
 import { formatUnits } from "@/lib/swap";
 import { ago, short, txUrl, usd } from "@/lib/format";
 import { isOffline, useCatalog, useLedger } from "@/lib/hooks";
@@ -11,11 +12,11 @@ export function LedgerTable({ limit = 10, wallet }: { limit?: number; wallet?: s
 
   if (error) {
     return (
-      <p className="note note--info">
+      <Suspended title="Count suspended">
         {isOffline(error)
-          ? "The points ledger is offline right now. Swaps and the pot are unaffected; confirmed swaps will show here once it is back."
+          ? "The points ledger is offline. Swaps and the pot are unaffected, and confirmed swaps will be counted once it is back."
           : "Could not load the ledger. Try again in a minute."}
-      </p>
+      </Suspended>
     );
   }
   return (

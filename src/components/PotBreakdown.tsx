@@ -42,7 +42,7 @@ export function PotBreakdown() {
           <tfoot>
             <tr>
               <td colSpan={3} style={{ fontWeight: 700, paddingTop: 14 }}>Total</td>
-              <td className="r num" style={{ fontWeight: 700, color: "var(--stamp)", paddingTop: 14 }}>{usd(data.totalUsd, { cents: true })}</td>
+              <td className="r num" style={{ fontWeight: 700, paddingTop: 14 }}>{usd(data.totalUsd, { cents: true })}</td>
               <td />
             </tr>
           </tfoot>

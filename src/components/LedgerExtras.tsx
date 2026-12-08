@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspended } from "./Suspended";
 import { useConnectedChains } from "@sodax/wallet-sdk-react";
 import { isOffline, useLeaderboard, useLedger } from "@/lib/hooks";
 import { short, usd } from "@/lib/format";
@@ -47,7 +48,7 @@ export function MyLedger() {
 
 export function Leaderboard() {
   const { data, error, isLoading } = useLeaderboard();
-  if (error) return <p className="note note--info">{isOffline(error) ? "The leaderboard is offline with the points ledger." : "Could not load the leaderboard."}</p>;
+  if (error) return <Suspended title="Count suspended">{isOffline(error) ? "The leaderboard is offline with the points ledger." : "Could not load the leaderboard."}</Suspended>;
   if (isLoading) return <div className="skeleton" style={{ height: 160 }} />;
   if (!data?.rows.length) return <p className="body">Nobody has scored yet.</p>;
   return (

@@ -240,8 +240,8 @@ a {
   .bar__in {
     justify-content: space-between;
   }
-  body {
-    padding-bottom: 64px;
+  .foot {
+    padding-bottom: calc(40px + 64px + env(safe-area-inset-bottom));
   }
 }
 
@@ -321,9 +321,10 @@ a {
 
 .btn--muted,
 .btn--muted:disabled {
-  background: var(--stock-deep);
-  color: var(--ink-3);
-  box-shadow: none;
+  background: transparent;
+  color: var(--ink-2);
+  box-shadow: inset 0 0 0 2px var(--ink-3);
+  cursor: default;
 }
 
 .linkbtn {
@@ -760,6 +761,14 @@ a {
 @media (max-width: 980px) {
   .hero__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Swap first on small screens: the ballot is the action, the pot follows it. */
+  .hero__copy {
+    display: contents;
+  }
+  .hero__copy .declaration {
+    order: 3;
+    margin-top: 0;
   }
 }
 
@@ -1305,4 +1314,26 @@ a {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* In-world offline notice: a ruled declaration, not an alert bar. */
+.suspended {
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  padding: 16px 0;
+  display: grid;
+  gap: 4px;
+}
+.suspended__t {
+  font-family: var(--font-display);
+  font-variation-settings: "wdth" 118;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 0.8rem;
+}
+.suspended p {
+  margin: 0;
+  color: var(--ink-2);
+  max-width: 62ch;
 }

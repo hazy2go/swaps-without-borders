@@ -1,5 +1,6 @@
 "use client";
 
+import { Suspended } from "./Suspended";
 import { useXAccount, useXSignMessage } from "@sodax/wallet-sdk-react";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -23,11 +24,11 @@ export function BallotRows({ interactive = false }: { interactive?: boolean }) {
 
   if (error) {
     return (
-      <p className="note note--info">
+      <Suspended>
         {isOffline(error)
-          ? "The ballot box is offline right now: the vote database is not reachable. The pot and swaps are unaffected."
-          : "Could not load the current round."}
-      </p>
+          ? "The ballot box is offline, so rounds and votes can't be shown. The count resumes when it is back. Swaps and the pot are unaffected."
+          : "Could not load the current round. Try again in a minute."}
+      </Suspended>
     );
   }
   if (isLoading) return <div className="skeleton" style={{ height: 220 }} />;

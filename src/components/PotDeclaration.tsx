@@ -13,7 +13,7 @@ export function PotDeclaration() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
         <span className="caps">Fees earned for charity, all time</span>
         <span className="muted" style={{ fontSize: "0.8rem", display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 9, background: error ? "var(--ink-3)" : "var(--stamp)", display: "inline-block" }} />
+          <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 9, background: error ? "var(--ink-3)" : "var(--ink)", display: "inline-block" }} />
           {error ? "Offline" : "Live from SODAX"}
         </span>
       </div>
