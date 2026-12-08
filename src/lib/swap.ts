@@ -4,7 +4,7 @@
  * No `@sodax/sdk`. The browser calls the same-origin proxy (/api/sodax/*),
  * which adds the API key and writes the charity partner fee into every intent:
  *
- *   1. POST /quote             exact_input, on the amount after the 0.1% fee
+ *   1. POST /quote             exact_input; the proxy adds the 0.1% fee, quote is net of it
  *   2. POST /allowance/check   source allowance + both recipients can receive
  *      POST /approve           { tx, resetTx? } when the allowance is short
  *   3. POST /intents           { tx, intent, relayData }: tx is unsigned
@@ -95,8 +95,9 @@ export type Quote = {
 };
 
 /**
- * The API quotes the amount the solver will actually receive, so we quote on
- * the input minus the 0.1% charity fee (a bare quote ignores partnerFee).
+ * Quote on the full input. The proxy adds the charity partnerFee to /quote, and
+ * the API deducts it, so quotedAmount already comes back net of the 0.1% fee.
+ * `fee` is only for display.
  */
 export async function getQuote(
   src: SwapToken,
@@ -106,8 +107,7 @@ export async function getQuote(
   signal?: AbortSignal,
 ): Promise<Quote> {
   const fee = feeOf(inputAmount);
-  const net = inputAmount - fee;
-  if (net <= 0n) throw new Error("Amount too small.");
+  if (inputAmount - fee <= 0n) throw new Error("Amount too small.");
   const res = await api<{ quotedAmount: string }>("quote", {
     method: "POST",
     signal,
@@ -116,7 +116,7 @@ export async function getQuote(
       tokenSrcChainKey: src.chainKey,
       tokenDst: dst.address,
       tokenDstChainKey: dst.chainKey,
-      amount: net.toString(),
+      amount: inputAmount.toString(),
       quoteType: "exact_input",
     },
   });
