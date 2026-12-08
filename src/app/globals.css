@@ -15,7 +15,7 @@
   --white: #f8faf6;          /* the white of an answer box */
   --ink: #15203f;            /* civic navy */
   --ink-2: #3b4766;
-  --ink-3: #5d6884;
+  --ink-3: #525c77;
   --ink-soft: rgba(21, 32, 63, 0.14);
   --stamp: #cf3324;          /* the one light */
   --stamp-ink: #a8261a;
@@ -232,7 +232,7 @@ a {
     white-space: nowrap;
   }
   .nav a[aria-current="page"] {
-    box-shadow: inset 0 2px 0 var(--stamp);
+    box-shadow: inset 0 2px 0 var(--stock);
   }
   .brand__word {
     font-size: 0.92rem;
@@ -452,7 +452,7 @@ a {
 }
 
 .amount::placeholder {
-  color: #9aa3b8;
+  color: var(--ink-3);
 }
 
 .picker {
@@ -512,7 +512,9 @@ a {
 
 .glyph--stock {
   border-radius: var(--r);
-  background: var(--stamp);
+  background: var(--white);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
 }
 
 .flip {

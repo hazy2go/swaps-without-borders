@@ -124,7 +124,7 @@ export function TokenPicker({
               <TokenGlyph t={t} />
               <span style={{ minWidth: 0 }}>
                 <strong>{t.symbol}</strong>
-                {t.stock && <span className="caps" style={{ marginLeft: 8, color: "var(--stamp)", fontSize: "0.62rem" }}>Stock</span>}
+                {t.stock && <span className="caps" style={{ marginLeft: 8, color: "var(--ink-3)", fontSize: "0.62rem" }}>Stock</span>}
                 <small>
                   {t.name} · {chainName.get(t.chainKey) ?? t.chainKey}
                 </small>

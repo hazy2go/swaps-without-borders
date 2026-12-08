@@ -325,7 +325,7 @@ export function SwapBallot() {
         <dl style={{ margin: 0 }}>
           <div className="row">
             <dt>To the charity box ({FEE_BPS / 100}%)</dt>
-            <dd className="num" style={{ color: amount > 0n ? "var(--stamp)" : undefined }}>
+            <dd className="num" style={{ fontWeight: amount > 0n ? 600 : undefined }}>
               {src && amount > 0n ? `${formatUnits(fee, src.decimals)} ${src.symbol}` : "–"}
               {feeUsd != null && amount > 0n ? <span className="muted"> · {usd(feeUsd, { cents: true })}</span> : null}
             </dd>
